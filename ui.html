@@ -27,8 +27,7 @@
         background: var(--bg);
         color: var(--text);
         font-family: Inter, ui-sans-serif, system-ui, -apple-system, Segoe UI,
-          Roboto, Helvetica, Arial, Apple Color Emoji, Segoe UI Emoji,
-          Noto Color Emoji, sans-serif;
+          Roboto, Helvetica, Arial, sans-serif;
       }
       .container {
         display: flex;
@@ -62,7 +61,6 @@
       }
       .emoji-grid {
         display: grid;
-        /* 5 fixed columns, rows grow as needed */
         grid-template-columns: repeat(5, 60px);
         grid-auto-rows: 60px;
         grid-auto-flow: row;
@@ -80,7 +78,7 @@
         overflow-y: auto;
         -ms-overflow-style: none;
         scrollbar-width: none;
-        margin-bottom: 48px; /* Space for sticky footer */
+        margin-bottom: 48px;
       }
       .scroll-area::-webkit-scrollbar {
         display: none;
@@ -118,11 +116,17 @@
         align-items: center;
         justify-content: center;
         cursor: pointer;
-        font-size: 22px;
+        padding: 0;
       }
       .emoji-recent:hover {
         border-color: var(--border-strong);
         background: var(--accent);
+      }
+      .emoji-recent img {
+        width: 22px;
+        height: 22px;
+        pointer-events: none;
+        user-select: none;
       }
       .scroll-btn {
         position: fixed;
@@ -144,10 +148,10 @@
         border-color: var(--border-strong);
       }
       .scroll-btn.down {
-        bottom: 54px; /* 40px above footer (footer height + margin) */
+        bottom: 54px;
       }
       .scroll-btn.up {
-        bottom: 96px; /* 42px above down button */
+        bottom: 96px;
       }
       .emoji-btn {
         display: flex;
@@ -161,14 +165,16 @@
         cursor: pointer;
         transition: transform 140ms ease, border-color 140ms ease,
           background 140ms ease, box-shadow 140ms ease;
-        font-size: 36px;
-        line-height: 1;
+        padding: 0;
         user-select: none;
         will-change: transform;
-        font-family: "Segoe UI Emoji", "Noto Color Emoji", "Apple Color Emoji",
-          "Twemoji Mozilla", "EmojiOne Color", "Segoe UI Symbol", Inter,
-          ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica,
-          Arial, sans-serif;
+      }
+      .emoji-btn img {
+        width: 42px;
+        height: 42px;
+        pointer-events: none;
+        user-select: none;
+        -webkit-user-drag: none;
       }
       .emoji-btn:hover {
         transform: scale(1.06);
@@ -198,6 +204,36 @@
         box-shadow: 0 -1px 6px rgba(0, 0, 0, 0.12);
         letter-spacing: 0.01em;
         user-select: none;
+      }
+      .tooltip {
+        position: fixed;
+        background: var(--surface-2);
+        color: var(--text);
+        padding: 6px 10px;
+        border-radius: 8px;
+        border: 1px solid var(--border-strong);
+        font-size: 12px;
+        line-height: 1.2;
+        pointer-events: none;
+        z-index: 1000;
+        white-space: nowrap;
+        box-shadow: var(--shadow);
+        opacity: 0;
+        transform: translate(-50%, -100%);
+        transition: opacity 120ms ease;
+        text-transform: capitalize;
+        max-width: 220px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .tooltip.visible {
+        opacity: 1;
+      }
+      .status {
+        padding: 24px 14px;
+        text-align: center;
+        color: var(--muted);
+        font-size: 13px;
       }
     </style>
   </head>
@@ -229,6 +265,7 @@
           <div id="recents" class="recents"></div>
         </div>
         <div id="grid" class="emoji-grid" aria-live="polite"></div>
+        <div id="status" class="status">Loading emojis…</div>
       </div>
       <button id="btnDown" class="scroll-btn down" title="Scroll to bottom">
         ↓
@@ -236,9 +273,14 @@
       <button id="btnUp" class="scroll-btn up" title="Scroll to top">↑</button>
     </div>
     <footer class="footer">Designed and built by Dindu💗</footer>
+    <div id="tooltip" class="tooltip" role="tooltip"></div>
 
     <script>
-      // Utility: debounce
+      const TWEMOJI_BASE =
+        "https://cdn.jsdelivr.net/gh/jdecked/twemoji@15.1.0/assets/svg/";
+      const EMOJI_DATA_URL =
+        "https://cdn.jsdelivr.net/npm/emojibase-data@16.0.3/en/compact.json";
+
       function debounce(fn, delay) {
         let t = null;
         return function (...args) {
@@ -247,527 +289,87 @@
         };
       }
 
-      // Partial CLDR short names map for emojis in U+1F600..U+1FAFF
-      const CLDR_SHORT_NAMES = {
-        "😀": "grinning face",
-        "😃": "grinning face with big eyes",
-        "😄": "grinning face with smiling eyes",
-        "😁": "beaming face with smiling eyes",
-        "😆": "grinning squinting face",
-        "😅": "grinning face with sweat",
-        "🤣": "rolling on the floor laughing",
-        "😂": "face with tears of joy",
-        "🙂": "slightly smiling face",
-        "🙃": "upside-down face",
-        "😉": "winking face",
-        "😊": "smiling face with smiling eyes",
-        "😇": "smiling face with halo",
-        "🥹": "face holding back tears",
-        "😍": "smiling face with heart-eyes",
-        "🥰": "smiling face with hearts",
-        "😘": "face blowing a kiss",
-        "😗": "kissing face",
-        "☺️": "smiling face",
-        "😚": "kissing face with closed eyes",
-        "😙": "kissing face with smiling eyes",
-        "😋": "face savoring food",
-        "😛": "face with tongue",
-        "😜": "winking face with tongue",
-        "🤪": "zany face",
-        "😝": "squinting face with tongue",
-        "🤑": "money-mouth face",
-        "🤗": "hugging face",
-        "🤭": "face with hand over mouth",
-        "🫢": "face with open eyes and hand over mouth",
-        "🫣": "face with peeking eye",
-        "🤫": "shushing face",
-        "🤔": "thinking face",
-        "🫠": "melting face",
-        "🤐": "zipper-mouth face",
-        "🤨": "face with raised eyebrow",
-        "😐": "neutral face",
-        "😑": "expressionless face",
-        "😶": "face without mouth",
-        "🫥": "dotted line face",
-        "😶‍🌫️": "face in clouds",
-        "😏": "smirking face",
-        "😒": "unamused face",
-        "🙄": "face with rolling eyes",
-        "😬": "grimacing face",
-        "😮‍💨": "face exhaling",
-        "🤥": "lying face",
-        "😌": "relieved face",
-        "😔": "pensive face",
-        "😪": "sleepy face",
-        "🤤": "drooling face",
-        "😴": "sleeping face",
-        "😷": "face with medical mask",
-        "🤒": "face with thermometer",
-        "🤕": "face with head-bandage",
-        "🤢": "nauseated face",
-        "🤮": "face vomiting",
-        "🤧": "sneezing face",
-        "😵": "dizzy face",
-        "😵‍💫": "face with spiral eyes",
-        "🥴": "woozy face",
-        "😎": "smiling face with sunglasses",
-        "🤓": "nerd face",
-        "🧐": "face with monocle",
-        "😕": "confused face",
-        "🫤": "face with diagonal mouth",
-        "😟": "worried face",
-        "🙁": "slightly frowning face",
-        "☹️": "frowning face",
-        "😮": "face with open mouth",
-        "😯": "hushed face",
-        "😲": "astonished face",
-        "😳": "flushed face",
-        "🥵": "hot face",
-        "🥶": "cold face",
-        "😱": "face screaming in fear",
-        "😨": "fearful face",
-        "😰": "anxious face with sweat",
-        "😥": "sad but relieved face",
-        "😓": "downcast face with sweat",
-        "🤯": "exploding head",
-        "😤": "face with steam from nose",
-        "😭": "loudly crying face",
-        "😢": "crying face",
-        "😩": "weary face",
-        "😫": "tired face",
-        "😖": "confounded face",
-        "😣": "persevering face",
-        "😠": "angry face",
-        "😡": "enraged face",
-        "🤬": "face with symbols on mouth",
-        "😺": "grinning cat",
-        "😸": "grinning cat with smiling eyes",
-        "😹": "cat with tears of joy",
-        "😻": "smiling cat with heart-eyes",
-        "😼": "cat with wry smile",
-        "😽": "kissing cat",
-        "🙀": "weary cat",
-        "😿": "crying cat",
-        "😾": "pouting cat",
-      };
-
-      // Build a large emoji set programmatically using Unicode ranges, filtered by the Emoji property
-      // This yields well over 1,000 emojis on most systems without external files
-      function generateEmojiSet() {
-        // Simplified sequential set from U+1F600..U+1FAFF (inclusive)
-        const start = 0x1f600;
-        const end = 0x1faff;
-        const isEmojiSeq = (ch) => /\p{Extended_Pictographic}/u.test(ch);
-        const seq = [];
-        for (let cp = start; cp <= end; cp++) {
-          const ch = String.fromCodePoint(cp);
-          if (isEmojiSeq(ch)) {
-            seq.push({
-              emoji: ch,
-              name: CLDR_SHORT_NAMES[ch] || undefined,
-              cp,
-              keywords: [ch, "U+" + cp.toString(16).toUpperCase()],
-            });
-          }
+      function emojiToCodepoint(emoji) {
+        // Twemoji naming: drop U+FE0F (variation selector) unless the sequence
+        // contains a ZWJ (U+200D), in which case keep all codepoints.
+        const hasZWJ = emoji.indexOf("‍") >= 0;
+        const cleaned = hasZWJ ? emoji : emoji.replace(/️/g, "");
+        const parts = [];
+        for (const ch of Array.from(cleaned)) {
+          const cp = ch.codePointAt(0);
+          if (cp != null) parts.push(cp.toString(16));
         }
-        return seq;
-        // Legacy below (unreachable)
-        const ranges = [
-          [0x1f300, 0x1f5ff], // Misc Symbols & Pictographs
-          [0x1f600, 0x1f64f], // Emoticons
-          [0x1f680, 0x1f6ff], // Transport & Map
-          [0x1f700, 0x1f77f], // Alchemical
-          [0x1f780, 0x1f7ff], // Geometric Extended
-          [0x1f800, 0x1f8ff], // Supplemental Arrows-C
-          [0x1f900, 0x1f9ff], // Supplemental Symbols and Pictographs
-          [0x1fa00, 0x1faff], // Symbols and Pictographs Extended-A
-          [0x2600, 0x26ff], // Misc symbols
-          [0x2700, 0x27bf], // Dingbats
-        ];
-        const isEmoji = (ch) => /\p{Extended_Pictographic}/u.test(ch);
-        const list = [];
-        for (const [start, end] of ranges) {
-          for (let cp = start; cp <= end; cp++) {
-            const ch = String.fromCodePoint(cp);
-            if (isEmoji(ch)) {
-              list.push({
-                emoji: ch,
-                name: undefined,
-                cp,
-                keywords: [ch, "U+" + cp.toString(16).toUpperCase()],
-              });
-            }
-          }
-        }
-        // Add commonly used sequences that are outside single code points
-        const extraCommon = [
-          "❤\uFE0F",
-          "✨",
-          "🔥",
-          "⚡\uFE0F",
-          "⭐\uFE0F",
-          "⭕\uFE0F",
-          "✅",
-          "❌",
-          "❗\uFE0F",
-          "❓\uFE0F",
-          "☀\uFE0F",
-          "🌙",
-          "🌟",
-          "🎉",
-          "🎊",
-          "👍",
-          "👎",
-          "🙏",
-          "👏",
-          "💪",
-          "💯",
-          "🥇",
-          "🥈",
-          "🥉",
-          "🚀",
-          "🧠",
-          "🛠\uFE0F",
-          "🧰",
-          "🧪",
-          "🧩",
-          "📌",
-          "📍",
-          "🔍",
-          "🔎",
-          "🖤",
-          "💜",
-          "💙",
-          "💚",
-          "💛",
-          "🧡",
-          "🩷",
-          "💗",
-          "💖",
-          "💘",
-          "💝",
-          "💟",
-          "💔",
-        ];
-        const extraCommonObjs = extraCommon.map((e) => ({
-          emoji: e,
-          name: undefined,
-          keywords: [
-            e,
-            "heart",
-            "star",
-            "sparkle",
-            "fire",
-            "rocket",
-            "check",
-            "cross",
-            "alert",
-            "question",
-            "love",
-          ],
-        }));
-
-        // Explicitly include face smiling and face affection emojis
-        const extraFaces = [
-          // Face Smiling
-          { e: "😀", k: ["face smiling", "smile", "grinning"] },
-          { e: "😃", k: ["face smiling", "smile", "grinning", "big eyes"] },
-          { e: "😄", k: ["face smiling", "smile", "smiling eyes"] },
-          { e: "😁", k: ["face smiling", "beaming", "smile"] },
-          { e: "😆", k: ["face smiling", "laugh", "grinning squinting"] },
-          { e: "😅", k: ["face smiling", "smile", "sweat"] },
-          { e: "😂", k: ["face smiling", "joy", "tears of joy", "laugh"] },
-          {
-            e: "🤣",
-            k: ["face smiling", "rofl", "rolling on the floor laughing"],
-          },
-          { e: "☺\uFE0F", k: ["face smiling", "smiling face"] },
-          { e: "🙂", k: ["face smiling", "slightly smiling"] },
-          { e: "😊", k: ["face smiling", "smiling face with smiling eyes"] },
-          // Face Affection
-          {
-            e: "🥰",
-            k: ["face affection", "smiling face with hearts", "love"],
-          },
-          { e: "😍", k: ["face affection", "heart eyes", "love"] },
-          { e: "😘", k: ["face affection", "face blowing a kiss", "kiss"] },
-          { e: "😗", k: ["face affection", "kissing face", "kiss"] },
-          {
-            e: "😙",
-            k: ["face affection", "kissing face with smiling eyes", "kiss"],
-          },
-          {
-            e: "😚",
-            k: ["face affection", "kissing face with closed eyes", "kiss"],
-          },
-        ];
-        const extraFaceObjs = extraFaces.map((f) => ({
-          emoji: f.e,
-          name: f.k[0],
-          keywords: [f.e, ...f.k],
-        }));
-
-        // Curated sets: core faces, unhappy/sad faces, monkeys, cats, babies
-        const faceCore = [
-          ["😉", "winking face", ["wink", "face", "winking"]],
-          ["😋", "face savoring food", ["yum", "savoring", "delicious"]],
-          ["😜", "winking face with tongue", ["tongue", "wink", "playful"]],
-          ["😝", "squinting face with tongue", ["tongue", "squint", "playful"]],
-          ["😛", "face with tongue", ["tongue", "face"]],
-          ["🤪", "zany face", ["crazy", "zany", "goofy"]],
-          ["🤨", "face with raised eyebrow", ["raised eyebrow", "skeptical"]],
-          ["🧐", "face with monocle", ["monocle", "inspect", "fancy"]],
-          ["🤓", "nerd face", ["nerd", "glasses"]],
-          ["😎", "smiling face with sunglasses", ["cool", "sunglasses"]],
-          ["🥸", "disguised face", ["disguise", "glasses", "mustache"]],
-          ["🤩", "star-struck", ["star", "amazed"]],
-          ["🤠", "cowboy hat face", ["cowboy", "hat"]],
-          ["😏", "smirking face", ["smirk", "sarcasm"]],
-          ["🙃", "upside-down face", ["upside down"]],
-          ["🥲", "smiling face with tear", ["tear", "bittersweet"]],
-          ["😇", "smiling face with halo", ["halo", "angel"]],
-          ["😌", "relieved face", ["relieved", "calm"]],
-          ["🫠", "melting face", ["melting"]],
-          ["🤤", "drooling face", ["drool", "hungry"]],
-          ["😪", "sleepy face", ["sleepy", "snooze"]],
-          ["😴", "sleeping face", ["sleep", "zzz"]],
-          ["😷", "face with medical mask", ["mask", "sick"]],
-          ["🤯", "exploding head", ["mind blown", "explosion"]],
-          ["🤐", "zipper-mouth face", ["zipper", "secret"]],
-          ["🤥", "lying face", ["pinocchio", "lying"]],
-          ["🤫", "shushing face", ["quiet", "shh"]],
-          ["🤭", "face with hand over mouth", ["oops", "gasp"]],
-          ["🫡", "saluting face", ["salute"]],
-          [
-            "🫢",
-            "face with open eyes and hand over mouth",
-            ["surprised", "gasp"],
-          ],
-          ["🫣", "face with peeking eye", ["peek", "shy"]],
-          ["🤗", "hugging face", ["hug", "open hands"]],
-          ["🤔", "thinking face", ["think", "hmm"]],
-          ["😶", "face without mouth", ["mute", "no mouth"]],
-          ["🫥", "dotted line face", ["invisible", "dotted"]],
-          ["😮", "face with open mouth", ["surprised", "open mouth"]],
-          ["😯", "hushed face", ["hushed", "surprised"]],
-          ["😲", "astonished face", ["astonished", "amazed"]],
-          ["🥱", "yawning face", ["yawn", "tired"]],
-          ["🙄", "face with rolling eyes", ["eyeroll", "annoyed"]],
-          [
-            "🥹",
-            "face holding back tears",
-            ["tears", "holding back", "emotional"],
-          ],
-          ["🥺", "pleading face", ["please", "puppy eyes"]],
-        ];
-        const faceUnhappy = [
-          ["🙁", "slightly frowning face", ["unhappy", "frown", "slightly"]],
-          ["☹\uFE0F", "frowning face", ["unhappy", "frown"]],
-          ["😞", "disappointed face", ["sad", "disappointed"]],
-          ["😟", "worried face", ["worried", "concerned"]],
-          ["😠", "angry face", ["angry", "mad"]],
-          ["😡", "enraged face", ["pouting", "angry", "mad"]],
-          [
-            "🤬",
-            "face with symbols on mouth",
-            ["swearing", "cussing", "angry"],
-          ],
-          ["😣", "persevering face", ["persevere", "struggle"]],
-          ["😖", "confounded face", ["confounded", "frustrated"]],
-          ["😫", "tired face", ["tired", "exhausted"]],
-          ["😩", "weary face", ["weary", "exhausted"]],
-          ["😢", "crying face", ["sad", "crying"]],
-          ["😭", "loudly crying face", ["crying", "sobbing"]],
-          ["😤", "face with steam from nose", ["triumph", "annoyed"]],
-          ["😮\u200D\uD83D\uDCA8", "face exhaling", ["exhale", "sigh"]],
-          ["😰", "anxious face with sweat", ["anxious", "sweat"]],
-          ["😥", "sad but relieved face", ["relieved", "sad"]],
-          ["😓", "downcast face with sweat", ["sweat", "downcast"]],
-          ["😨", "fearful face", ["fearful", "scared"]],
-          ["😱", "face screaming in fear", ["scream", "fear"]],
-          ["😳", "flushed face", ["flushed", "embarrassed"]],
-          ["🥵", "hot face", ["hot", "overheated"]],
-          ["🥶", "cold face", ["cold", "freezing"]],
-          ["😶\u200D\uD83C\uDF2B\uFE0F", "face in clouds", ["foggy", "clouds"]],
-          ["😵", "dizzy face", ["dizzy", "x eyes"]],
-          [
-            "😵\u200D\uD83D\uDD2F",
-            "face with spiral eyes",
-            ["spiral eyes", "dizzy"],
-          ],
-          ["🤒", "face with thermometer", ["thermometer", "sick"]],
-          ["🤕", "face with head-bandage", ["bandage", "injury"]],
-          ["🤢", "nauseated face", ["nausea", "sick"]],
-          ["🤮", "face vomiting", ["vomit", "sick"]],
-          ["🤧", "sneezing face", ["sneeze", "sick"]],
-          ["🥴", "woozy face", ["woozy", "tipsy"]],
-          ["😔", "pensive face", ["pensive", "sad"]],
-          ["😕", "confused face", ["confused", "unsure"]],
-          ["🫤", "face with diagonal mouth", ["diagonal mouth", "uncertain"]],
-          ["😬", "grimacing face", ["grimace", "awkward"]],
-          ["😐", "neutral face", ["neutral", "meh"]],
-          ["😑", "expressionless face", ["expressionless", "blank"]],
-          ["😒", "unamused face", ["unamused", "annoyed"]],
-        ];
-        const faceMonkeys = [
-          ["🙈", "see-no-evil monkey", ["monkey", "see-no-evil"]],
-          ["🙉", "hear-no-evil monkey", ["monkey", "hear-no-evil"]],
-          ["🙊", "speak-no-evil monkey", ["monkey", "speak-no-evil"]],
-          ["🐵", "monkey face", ["monkey", "face"]],
-        ];
-        const faceCats = [
-          ["🐱", "cat face", ["cat", "face"]],
-          ["😺", "grinning cat", ["cat", "grin"]],
-          ["😸", "grinning cat with smiling eyes", ["cat", "smiling eyes"]],
-          ["😹", "cat with tears of joy", ["cat", "joy"]],
-          ["😻", "smiling cat with heart-eyes", ["cat", "love"]],
-          ["😼", "cat with wry smile", ["cat", "wry"]],
-          ["😽", "kissing cat", ["cat", "kiss"]],
-          ["🙀", "weary cat", ["cat", "weary"]],
-          ["😿", "crying cat", ["cat", "crying"]],
-          ["😾", "pouting cat", ["cat", "pout"]],
-        ];
-        const faceBabies = [["👶", "baby", ["baby", "child"]]];
-        function toObjs(arr) {
-          return arr.map(([e, name, k]) => ({
-            emoji: e,
-            name,
-            keywords: [e, name, ...(k || [])],
-          }));
-        }
-        const curated = [
-          ...toObjs(faceBabies),
-          ...toObjs(faceMonkeys),
-          ...toObjs(faceCats),
-          ...toObjs(faceUnhappy),
-          ...toObjs(faceCore),
-        ];
-        // Ensure ALL face emojis are at the top (curated → explicit faces → generated faces),
-        // followed by common extras, then the rest.
-        const FACE_EXTRA_CP = new Set([0x2639, 0x263a]); // ☹️, ☺️
-        function isGeneratedFace(item) {
-          const cpVal = item.cp;
-          if (typeof cpVal === "number") {
-            if (cpVal >= 0x1f600 && cpVal <= 0x1f64f) return true; // Emoticons block
-            if (FACE_EXTRA_CP.has(cpVal)) return true;
-          }
-          return false;
-        }
-
-        const seen = new Set();
-        const result = [];
-        const pushUnique = (it) => {
-          if (!seen.has(it.emoji)) {
-            seen.add(it.emoji);
-            result.push(it);
-          }
-        };
-
-        for (const it of curated) pushUnique(withTitle(it));
-        for (const it of extraFaceObjs) pushUnique(withTitle(it));
-        for (const it of list) {
-          if (isGeneratedFace(it)) pushUnique(withTitle(it));
-        }
-        for (const it of extraCommonObjs) pushUnique(withTitle(it));
-        for (const it of list) {
-          if (!seen.has(it.emoji)) pushUnique(withTitle(it));
-        }
-
-        return result;
-
-        function withTitle(obj) {
-          if (obj.name) return obj;
-          // Derive a readable fallback name from keywords or codepoints
-          const fromKw = (obj.keywords || []).find(
-            (k) => typeof k === "string" && /[a-z]/i.test(k) && !/^U\+/.test(k)
-          );
-          const name = fromKw || codepointLabel(obj.emoji);
-          return Object.assign({}, obj, { name });
-        }
+        return parts.join("-");
       }
 
-      const ALL_EMOJIS = (function () {
-        try {
-          return generateEmojiSet();
-        } catch {
-          return [];
-        }
-      })();
+      function twemojiUrl(emoji) {
+        return TWEMOJI_BASE + emojiToCodepoint(emoji) + ".svg";
+      }
+
+      let ALL_EMOJIS = [];
+      const emojiMap = new Map(); // emoji char -> data item
+      let currentResults = [];
+      let renderedCount = 0;
+      const CHUNK = 200;
+
       const searchInput = document.getElementById("search");
       const grid = document.getElementById("grid");
       const scrollArea = document.getElementById("scrollArea");
+      const recentsEl = document.getElementById("recents");
+      const recentTitleEl = document.getElementById("recentTitle");
+      const tooltipEl = document.getElementById("tooltip");
+      const statusEl = document.getElementById("status");
 
-      // Incremental rendering for performance
-      let currentResults = ALL_EMOJIS;
-      let renderedCount = 0;
-      const CHUNK = 300;
+      function showTooltip(buttonEl) {
+        const name = buttonEl.dataset.name;
+        if (!name) return;
+        tooltipEl.textContent = name;
+        const rect = buttonEl.getBoundingClientRect();
+        const x = rect.left + rect.width / 2;
+        const y = rect.top - 8;
+        tooltipEl.style.left = x + "px";
+        tooltipEl.style.top = y + "px";
+        tooltipEl.classList.add("visible");
+      }
+      function hideTooltip() {
+        tooltipEl.classList.remove("visible");
+      }
+
+      function createEmojiButton(item, className) {
+        const btn = document.createElement("button");
+        btn.className = className;
+        btn.type = "button";
+        const emoji = item.unicode;
+        btn.dataset.emoji = emoji;
+        const name = item.label || emoji;
+        btn.dataset.name = name;
+        btn.setAttribute("aria-label", name);
+
+        const img = document.createElement("img");
+        img.src = twemojiUrl(emoji);
+        img.alt = emoji;
+        img.loading = "lazy";
+        img.decoding = "async";
+        img.draggable = false;
+        img.onerror = () => {
+          // No Twemoji asset for this emoji — hide the button entirely so the
+          // picker stays consistent and never falls back to a tofu glyph.
+          btn.style.display = "none";
+        };
+        btn.appendChild(img);
+
+        btn.addEventListener("click", () => insertEmoji(emoji));
+        btn.addEventListener("mouseenter", () => showTooltip(btn));
+        btn.addEventListener("mouseleave", hideTooltip);
+        btn.addEventListener("focus", () => showTooltip(btn));
+        btn.addEventListener("blur", hideTooltip);
+
+        return btn;
+      }
 
       function clearGrid() {
         grid.innerHTML = "";
         renderedCount = 0;
-      }
-
-      const emojiImageCache = new Map(); // emoji -> objectURL
-      const requestedEmojis = new Set();
-      const btnObserver = new IntersectionObserver(
-        (entries) => {
-          for (const entry of entries) {
-            if (!entry.isIntersecting) continue;
-            const el = entry.target;
-            const emoji = el.dataset.emoji;
-            if (!emoji) continue;
-            if (emojiImageCache.has(emoji)) {
-              applyEmojiImage(el, emojiImageCache.get(emoji));
-              btnObserver.unobserve(el);
-              continue;
-            }
-            if (isWindows && !requestedEmojis.has(emoji)) {
-              requestedEmojis.add(emoji);
-              parent.postMessage(
-                {
-                  pluginMessage: {
-                    type: "request-emoji-image",
-                    payload: { emoji },
-                  },
-                },
-                "*"
-              );
-            }
-          }
-        },
-        { root: scrollArea, threshold: 0.3 }
-      );
-
-      window.addEventListener("message", (ev) => {
-        const msg = ev.data && ev.data.pluginMessage;
-        if (!msg || msg.type !== "emoji-image") return;
-        const { emoji, bytes } = msg.payload || {};
-        if (!emoji || !bytes) return;
-        if (!emojiImageCache.has(emoji)) {
-          const blob = new Blob([new Uint8Array(bytes)], { type: "image/png" });
-          const url = URL.createObjectURL(blob);
-          emojiImageCache.set(emoji, url);
-        }
-        // Apply to any visible buttons with this emoji
-        const nodes = document.querySelectorAll(
-          `button.emoji-btn[data-emoji="${cssEscape(emoji)}"]`
-        );
-        nodes.forEach((n) => applyEmojiImage(n, emojiImageCache.get(emoji)));
-      });
-
-      function applyEmojiImage(buttonEl, url) {
-        if (!buttonEl || !url) return;
-        buttonEl.style.backgroundImage = `url(${url})`;
-        buttonEl.style.backgroundSize = "70% 70%";
-        buttonEl.style.backgroundRepeat = "no-repeat";
-        buttonEl.style.backgroundPosition = "center";
-        const span = buttonEl.querySelector("span");
-        if (span) span.textContent = "";
-      }
-
-      function cssEscape(str) {
-        // Minimal escape for attribute selectors
-        return String(str).replace(/"/g, '\\"');
       }
 
       function renderNextChunk() {
@@ -775,20 +377,7 @@
         const frag = document.createDocumentFragment();
         const end = Math.min(renderedCount + CHUNK, currentResults.length);
         for (let i = renderedCount; i < end; i++) {
-          const { emoji, name } = currentResults[i];
-          const btn = document.createElement("button");
-          btn.className = "emoji-btn";
-          btn.type = "button";
-          // Render emoji using a dedicated span to avoid layout reflows clearing text
-          const span = document.createElement("span");
-          span.textContent = emoji;
-          btn.appendChild(span);
-          btn.dataset.emoji = emoji;
-          btn.title = getTitle({ emoji, name });
-          btn.addEventListener("click", () => insertEmoji(emoji));
-          // Observe for viewport entry to apply PNG fallback on any OS if needed
-          btnObserver.observe(btn);
-          frag.appendChild(btn);
+          frag.appendChild(createEmojiButton(currentResults[i], "emoji-btn"));
         }
         grid.appendChild(frag);
         renderedCount = end;
@@ -796,29 +385,25 @@
       }
 
       function refreshGrid() {
+        hideTooltip();
         clearGrid();
-        // Use rAF to keep UI responsive
         requestAnimationFrame(renderNextChunk);
       }
-
-      scrollArea.addEventListener("scroll", () => {
-        if (
-          scrollArea.scrollTop + scrollArea.clientHeight >=
-          scrollArea.scrollHeight - 40
-        ) {
-          renderNextChunk();
-        }
-        updateScrollButtons();
-      });
 
       function filterEmojis(query) {
         const q = query.trim().toLowerCase();
         if (!q) return ALL_EMOJIS;
-        // Match against CLDR name, keywords, emoji itself, and codepoint label
         return ALL_EMOJIS.filter((item) => {
-          if (item.name && item.name.toLowerCase().includes(q)) return true;
-          for (const kw of item.keywords) {
-            if ((kw + "").toLowerCase().includes(q)) return true;
+          if (item.label && item.label.toLowerCase().includes(q)) return true;
+          if (item.tags) {
+            for (const t of item.tags) {
+              if (t.toLowerCase().includes(q)) return true;
+            }
+          }
+          if (item.shortcodes) {
+            for (const s of item.shortcodes) {
+              if (s.toLowerCase().includes(q)) return true;
+            }
           }
           return false;
         });
@@ -833,7 +418,7 @@
       searchInput.addEventListener("keydown", (e) => {
         if (e.key === "Enter") {
           const first = currentResults[0];
-          if (first) insertEmoji(first.emoji);
+          if (first) insertEmoji(first.unicode);
         }
       });
 
@@ -845,23 +430,6 @@
         addRecent(emoji);
       }
 
-      function getTitle(item) {
-        const label = item.name || codepointLabel(item.emoji);
-        return `${label} ${item.emoji}`;
-      }
-
-      function codepointLabel(str) {
-        const cps = [];
-        for (const ch of Array.from(str)) {
-          const cp = ch.codePointAt(0);
-          if (cp != null) cps.push("U+" + cp.toString(16).toUpperCase());
-        }
-        return cps.join(" ");
-      }
-
-      // Recents section
-      const recentsEl = document.getElementById("recents");
-      const recentTitleEl = document.getElementById("recentTitle");
       function addRecent(emoji) {
         parent.postMessage(
           { pluginMessage: { type: "add-recent", payload: { emoji } } },
@@ -872,19 +440,10 @@
         recentsEl.innerHTML = "";
         recentTitleEl.style.display = list.length ? "" : "none";
         for (const emoji of list.slice(0, 10)) {
-          const btn = document.createElement("button");
-          btn.className = "emoji-recent";
-          btn.dataset.emoji = emoji;
-          const span = document.createElement("span");
-          span.textContent = emoji;
-          btn.appendChild(span);
-          btn.title = getTitle({ emoji, name: undefined });
-          btn.addEventListener("click", () => insertEmoji(emoji));
-          btnObserver.observe(btn);
-          recentsEl.appendChild(btn);
+          const item = emojiMap.get(emoji) || { unicode: emoji, label: "" };
+          recentsEl.appendChild(createEmojiButton(item, "emoji-recent"));
         }
       }
-      // Request recents from main on load
       parent.postMessage({ pluginMessage: { type: "get-recents" } }, "*");
       window.addEventListener("message", (ev) => {
         const msg = ev.data && ev.data.pluginMessage;
@@ -894,7 +453,6 @@
         }
       });
 
-      // Scroll arrow buttons
       const btnDown = document.getElementById("btnDown");
       const btnUp = document.getElementById("btnUp");
       btnDown.addEventListener("click", () => {
@@ -913,15 +471,46 @@
         const atBottom =
           scrollArea.scrollTop + scrollArea.clientHeight >=
           scrollArea.scrollHeight - 10;
-        document.getElementById("btnDown").style.display =
-          canScroll && !atBottom ? "flex" : "none";
-        document.getElementById("btnUp").style.display =
-          canScroll && !atTop ? "flex" : "none";
+        btnDown.style.display = canScroll && !atBottom ? "flex" : "none";
+        btnUp.style.display = canScroll && !atTop ? "flex" : "none";
       }
-      updateScrollButtons();
 
-      // Initial render
-      refreshGrid();
+      scrollArea.addEventListener("scroll", () => {
+        hideTooltip();
+        if (
+          scrollArea.scrollTop + scrollArea.clientHeight >=
+          scrollArea.scrollHeight - 100
+        ) {
+          renderNextChunk();
+        }
+        updateScrollButtons();
+      });
+
+      async function init() {
+        try {
+          const res = await fetch(EMOJI_DATA_URL);
+          if (!res.ok) throw new Error("HTTP " + res.status);
+          const data = await res.json();
+          // group 2 is "Component" (skin tone modifiers etc.) — skip those.
+          // Sorting by `order` follows the CLDR ordering: Smileys & Emotion
+          // first, then People & Body, Animals & Nature, Food & Drink, etc.
+          ALL_EMOJIS = data
+            .filter((it) => it && it.unicode && it.group !== 2)
+            .sort((a, b) => (a.order || 0) - (b.order || 0));
+          ALL_EMOJIS.forEach((item) => emojiMap.set(item.unicode, item));
+          currentResults = ALL_EMOJIS;
+          statusEl.style.display = "none";
+          refreshGrid();
+        } catch (err) {
+          statusEl.textContent =
+            "Couldn't load emojis (" +
+            (err && err.message ? err.message : err) +
+            "). Reload the plugin.";
+        }
+      }
+
+      updateScrollButtons();
+      init();
       searchInput.focus();
     </script>
   </body>
