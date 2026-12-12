@@ -20,6 +20,65 @@ type AddRecentMessage = {
 
 type GetRecentsMessage = { type: "get-recents" };
 
+function errorMessage(err: unknown): string {
+  if (err instanceof Error) return err.message;
+  return String(err);
+}
+
+async function tryLoadFont(font: FontName): Promise<boolean> {
+  try {
+    await figma.loadFontAsync(font);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// True when every font used in the text layer is available and loaded.
+async function canEditText(node: TextNode): Promise<boolean> {
+  if (node.hasMissingFont) return false;
+  const fonts =
+    node.characters.length > 0
+      ? node.getRangeAllFontNames(0, node.characters.length)
+      : [node.fontName as FontName];
+  for (const font of fonts) {
+    if (!(await tryLoadFont(font))) return false;
+  }
+  return true;
+}
+
+// Finds a font that can be loaded: Inter first, then common fallbacks,
+// then anything installed.
+async function pickLoadableFont(): Promise<FontName> {
+  const preferred: FontName[] = [
+    { family: "Inter", style: "Regular" },
+    { family: "Roboto", style: "Regular" },
+    { family: "Arial", style: "Regular" },
+  ];
+  for (const font of preferred) {
+    if (await tryLoadFont(font)) return font;
+  }
+  const available = await figma.listAvailableFontsAsync();
+  for (const { fontName } of available) {
+    if (fontName.style === "Regular" && (await tryLoadFont(fontName))) {
+      return fontName;
+    }
+  }
+  throw new Error("no font could be loaded");
+}
+
+async function createEmojiText(emoji: string): Promise<TextNode> {
+  const font = await pickLoadableFont();
+  const node = figma.createText();
+  node.fontName = font;
+  node.characters = emoji;
+  const center = figma.viewport.center;
+  node.x = center.x;
+  node.y = center.y;
+  figma.currentPage.selection = [node];
+  return node;
+}
+
 figma.ui.onmessage = async (
   msg:
     | InsertEmojiMessage
@@ -31,50 +90,30 @@ figma.ui.onmessage = async (
   if (msg.type === "insert-emoji") {
     const emoji = msg.payload.emoji;
     try {
-      // Attempt to load a common emoji-capable font. If unavailable, fallback to default
-      // Load a generic font that exists in Figma. Emoji glyphs will render when supported by the system.
-      await figma
-        .loadFontAsync({ family: "Inter", style: "Regular" })
-        .catch(() => undefined);
-
       const selection = figma.currentPage.selection;
-      let targetTextNode: TextNode | null = null;
+      const selected =
+        selection.length === 1 && selection[0].type === "TEXT"
+          ? (selection[0] as TextNode)
+          : null;
 
-      if (selection.length === 1 && selection[0].type === "TEXT") {
-        targetTextNode = selection[0] as TextNode;
-        // Ensure font for existing text range is loaded; best effort
-        const fontNames = targetTextNode.getRangeAllFontNames(
-          0,
-          targetTextNode.characters.length
-        );
-        for (const fontName of fontNames) {
-          try {
-            await figma.loadFontAsync(fontName);
-          } catch {
-            /* ignore */
-          }
+      // Add to the selected text layer only if every font in it can be loaded.
+      // Otherwise fall back to a new text layer instead of failing.
+      let fallbackReason = "";
+      if (selected) {
+        if (await canEditText(selected)) {
+          selected.insertCharacters(selected.characters.length, emoji);
+          figma.notify("Inserted emoji");
+          return;
         }
+        fallbackReason = " (selected text uses a font that isn't available)";
       }
 
-      if (!targetTextNode) {
-        // Create a new text node at viewport center
-        targetTextNode = figma.createText();
-        targetTextNode.characters = emoji;
-        figma.currentPage.appendChild(targetTextNode);
-        const center = figma.viewport.center;
-        targetTextNode.x = center.x;
-        targetTextNode.y = center.y;
-        figma.currentPage.selection = [targetTextNode];
-        figma.notify("Inserted emoji");
-        return;
-      }
-
-      // Insert emoji at end of existing text or replace selection
-      const insertAt = targetTextNode.characters.length;
-      targetTextNode.insertCharacters(insertAt, emoji);
-      figma.notify("Inserted emoji");
+      await createEmojiText(emoji);
+      figma.notify("Inserted emoji as a new layer" + fallbackReason);
     } catch (err) {
-      figma.notify("Failed to insert emoji");
+      figma.notify("Failed to insert emoji: " + errorMessage(err), {
+        error: true,
+      });
     }
     return;
   }
