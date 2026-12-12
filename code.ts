@@ -111,6 +111,7 @@ figma.ui.onmessage = async (
     | RequestEmojiImageMessage
     | AddRecentMessage
     | GetRecentsMessage
+    | { type: "notify"; payload: { text: string } }
     | { type: "close" }
 ) => {
   if (msg.type === "insert-emoji") {
@@ -212,6 +213,11 @@ figma.ui.onmessage = async (
     } catch {
       figma.ui.postMessage({ type: "recents", payload: [] });
     }
+    return;
+  }
+
+  if (msg.type === "notify") {
+    figma.notify(msg.payload.text);
     return;
   }
 
