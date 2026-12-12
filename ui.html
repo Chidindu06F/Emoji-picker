@@ -360,7 +360,10 @@
         btn.appendChild(img);
 
         btn.addEventListener("click", () => insertEmoji(emoji));
-        btn.addEventListener("mouseenter", () => showTooltip(btn));
+        btn.addEventListener("mouseenter", () => {
+          showTooltip(btn);
+          getSvg(emoji); // start downloading before the click
+        });
         btn.addEventListener("mouseleave", hideTooltip);
         btn.addEventListener("focus", () => showTooltip(btn));
         btn.addEventListener("blur", hideTooltip);
@@ -425,14 +428,46 @@
 
       // Every emoji is inserted as the same Twemoji vector the picker shows,
       // so it looks identical and never depends on the system emoji font.
-      async function insertEmoji(emoji) {
-        let svg;
-        try {
-          const res = await fetch(twemojiUrl(emoji));
-          if (res.ok) svg = await res.text();
-        } catch (_) {
-          // Offline or missing image: fall back to inserting text.
+      // Downloaded SVGs, kept so each emoji is fetched once. The fetch is
+      // high priority so it isn't stuck behind the grid's image downloads.
+      const svgCache = new Map(); // emoji -> Promise<string | undefined>
+      function getSvg(emoji) {
+        if (!svgCache.has(emoji)) {
+          const controller = new AbortController();
+          const timer = setTimeout(() => controller.abort(), 10000);
+          const p = fetch(twemojiUrl(emoji), {
+            priority: "high",
+            signal: controller.signal,
+          })
+            .then((res) => (res.ok ? res.text() : undefined))
+            .catch(() => undefined)
+            .finally(() => clearTimeout(timer));
+          // Forget failures so a later click can retry.
+          p.then((svg) => {
+            if (!svg) svgCache.delete(emoji);
+          });
+          svgCache.set(emoji, p);
         }
+        return svgCache.get(emoji);
+      }
+
+      function notifyFigma(text) {
+        parent.postMessage(
+          { pluginMessage: { type: "notify", payload: { text } } },
+          "*"
+        );
+      }
+
+      const pending = new Set(); // emojis being inserted, to ignore re-clicks
+      async function insertEmoji(emoji) {
+        if (pending.has(emoji)) return;
+        pending.add(emoji);
+        // Tell the user it's on its way if the download takes a moment.
+        const slow = setTimeout(() => notifyFigma("Loading emoji…"), 300);
+        // Offline or missing image: svg is undefined and text is inserted.
+        const svg = await getSvg(emoji);
+        clearTimeout(slow);
+        pending.delete(emoji);
         parent.postMessage(
           { pluginMessage: { type: "insert-emoji", payload: { emoji, svg } } },
           "*"
@@ -466,13 +501,12 @@
       const btnDown = document.getElementById("btnDown");
       const btnUp = document.getElementById("btnUp");
       btnDown.addEventListener("click", () => {
-        scrollArea.scrollTo({
-          top: scrollArea.scrollHeight,
-          behavior: "smooth",
-        });
+        // Jump rather than glide: gliding past hundreds of emojis makes the
+        // grid download all their images and slows down inserting.
+        scrollArea.scrollTo({ top: scrollArea.scrollHeight });
       });
       btnUp.addEventListener("click", () => {
-        scrollArea.scrollTo({ top: 0, behavior: "smooth" });
+        scrollArea.scrollTo({ top: 0 });
       });
       function updateScrollButtons() {
         const canScroll =
