@@ -5,7 +5,7 @@ figma.showUI(__html__, { width: 420, height: 520 });
 
 type InsertEmojiMessage = {
   type: "insert-emoji";
-  // svg is sent for flags, which Windows can't draw as text.
+  // svg is the Twemoji vector; missing only if it couldn't be downloaded.
   payload: { emoji: string; svg?: string };
 };
 
@@ -126,12 +126,13 @@ figma.ui.onmessage = async (
 
       if (svg) {
         // Match the selected text's size when there is one.
-        const fontSize = selected ? selected.fontSize : 16;
-        createEmojiVector(emoji, svg, typeof fontSize === "number" ? fontSize : 16);
-        figma.notify("Inserted flag as a vector image");
+        const fontSize = selected ? selected.fontSize : 32;
+        createEmojiVector(emoji, svg, typeof fontSize === "number" ? fontSize : 32);
+        figma.notify("Inserted emoji");
         return;
       }
 
+      // Fallback when the vector couldn't be downloaded: insert as text.
       // Add to a text layer the user selected, but only if every font in it
       // can be loaded. Otherwise put the emoji in a new layer.
       let fallbackReason = "";
