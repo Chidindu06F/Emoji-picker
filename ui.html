@@ -458,6 +458,15 @@
         );
       }
 
+      // Layer name for the inserted emoji: its name with a capital first
+      // letter, e.g. "Grinning face" or "Flag: Nigeria".
+      function layerName(emoji) {
+        const item = emojiMap.get(emoji);
+        const label = item && item.label;
+        if (!label) return undefined;
+        return label.charAt(0).toUpperCase() + label.slice(1);
+      }
+
       const pending = new Set(); // emojis being inserted, to ignore re-clicks
       async function insertEmoji(emoji) {
         if (pending.has(emoji)) return;
@@ -469,7 +478,12 @@
         clearTimeout(slow);
         pending.delete(emoji);
         parent.postMessage(
-          { pluginMessage: { type: "insert-emoji", payload: { emoji, svg } } },
+          {
+            pluginMessage: {
+              type: "insert-emoji",
+              payload: { emoji, svg, name: layerName(emoji) },
+            },
+          },
           "*"
         );
         addRecent(emoji);

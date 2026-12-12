@@ -6,7 +6,8 @@ figma.showUI(__html__, { width: 420, height: 520 });
 type InsertEmojiMessage = {
   type: "insert-emoji";
   // svg is the Twemoji vector; missing only if it couldn't be downloaded.
-  payload: { emoji: string; svg?: string };
+  // name is the emoji's name (e.g. "Grinning face"), used for the layer.
+  payload: { emoji: string; svg?: string; name?: string };
 };
 
 type RequestEmojiImageMessage = {
@@ -97,9 +98,9 @@ async function createEmojiText(emoji: string): Promise<TextNode> {
   return node;
 }
 
-function createEmojiVector(emoji: string, svg: string, height: number) {
+function createEmojiVector(name: string, svg: string, height: number) {
   const node = figma.createNodeFromSvg(svg);
-  node.name = emoji;
+  node.name = name;
   if (node.height > 0) node.rescale(height / node.height);
   placeAndSelect(node);
   return node;
@@ -115,7 +116,7 @@ figma.ui.onmessage = async (
     | { type: "close" }
 ) => {
   if (msg.type === "insert-emoji") {
-    const { emoji, svg } = msg.payload;
+    const { emoji, svg, name } = msg.payload;
     try {
       const selection = figma.currentPage.selection;
       const selected =
@@ -128,7 +129,11 @@ figma.ui.onmessage = async (
       if (svg) {
         // Match the selected text's size when there is one.
         const fontSize = selected ? selected.fontSize : 32;
-        createEmojiVector(emoji, svg, typeof fontSize === "number" ? fontSize : 32);
+        createEmojiVector(
+          name || emoji,
+          svg,
+          typeof fontSize === "number" ? fontSize : 32
+        );
         figma.notify("Inserted emoji");
         return;
       }
