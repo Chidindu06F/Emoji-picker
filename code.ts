@@ -5,7 +5,8 @@ figma.showUI(__html__, { width: 420, height: 520 });
 
 type InsertEmojiMessage = {
   type: "insert-emoji";
-  payload: { emoji: string };
+  // svg is sent for flags, which Windows can't draw as text.
+  payload: { emoji: string; svg?: string };
 };
 
 type RequestEmojiImageMessage = {
@@ -67,15 +68,40 @@ async function pickLoadableFont(): Promise<FontName> {
   throw new Error("no font could be loaded");
 }
 
+// Layers this plugin created in this run. Selecting one of these doesn't
+// count as choosing a text layer to add to: the next emoji gets its own layer.
+const createdIds = new Set<string>();
+let lastCreated: SceneNode | null = null;
+
+// Places a new layer next to the previous one, or at the viewport centre.
+function placeAndSelect(node: SceneNode) {
+  if (lastCreated && !lastCreated.removed && lastCreated.parent) {
+    node.x = lastCreated.x + lastCreated.width + 8;
+    node.y = lastCreated.y;
+  } else {
+    const center = figma.viewport.center;
+    node.x = center.x;
+    node.y = center.y;
+  }
+  createdIds.add(node.id);
+  lastCreated = node;
+  figma.currentPage.selection = [node];
+}
+
 async function createEmojiText(emoji: string): Promise<TextNode> {
   const font = await pickLoadableFont();
   const node = figma.createText();
   node.fontName = font;
   node.characters = emoji;
-  const center = figma.viewport.center;
-  node.x = center.x;
-  node.y = center.y;
-  figma.currentPage.selection = [node];
+  placeAndSelect(node);
+  return node;
+}
+
+function createEmojiVector(emoji: string, svg: string, height: number) {
+  const node = figma.createNodeFromSvg(svg);
+  node.name = emoji;
+  if (node.height > 0) node.rescale(height / node.height);
+  placeAndSelect(node);
   return node;
 }
 
@@ -88,21 +114,31 @@ figma.ui.onmessage = async (
     | { type: "close" }
 ) => {
   if (msg.type === "insert-emoji") {
-    const emoji = msg.payload.emoji;
+    const { emoji, svg } = msg.payload;
     try {
       const selection = figma.currentPage.selection;
       const selected =
-        selection.length === 1 && selection[0].type === "TEXT"
+        selection.length === 1 &&
+        selection[0].type === "TEXT" &&
+        !createdIds.has(selection[0].id)
           ? (selection[0] as TextNode)
           : null;
 
-      // Add to the selected text layer only if every font in it can be loaded.
-      // Otherwise fall back to a new text layer instead of failing.
+      if (svg) {
+        // Match the selected text's size when there is one.
+        const fontSize = selected ? selected.fontSize : 16;
+        createEmojiVector(emoji, svg, typeof fontSize === "number" ? fontSize : 16);
+        figma.notify("Inserted flag as a vector image");
+        return;
+      }
+
+      // Add to a text layer the user selected, but only if every font in it
+      // can be loaded. Otherwise put the emoji in a new layer.
       let fallbackReason = "";
       if (selected) {
         if (await canEditText(selected)) {
           selected.insertCharacters(selected.characters.length, emoji);
-          figma.notify("Inserted emoji");
+          figma.notify("Added emoji to the selected text layer");
           return;
         }
         fallbackReason = " (selected text uses a font that isn't available)";
