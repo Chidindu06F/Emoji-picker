@@ -257,8 +257,8 @@
           margin-bottom: 12px;
         "
       >
-        Tip: To resize an emoji, select it and adjust the font size (flags
-        are images: drag to resize)
+        Tip: Emojis are inserted as vectors. Drag a corner (hold Shift) to
+        resize
       </div>
       <div class="scroll-area" id="scrollArea">
         <div class="recents-wrap">
@@ -423,27 +423,15 @@
         }
       });
 
-      // Flags are pairs of regional indicator letters (U+1F1E6..1F1FF) or
-      // tag sequences like England (U+E0020..E007F). Windows has no flag
-      // glyphs, so these are inserted as Twemoji vectors instead of text.
-      function isFlag(emoji) {
-        return Array.from(emoji).some((ch) => {
-          const cp = ch.codePointAt(0);
-          return (
-            (cp >= 0x1f1e6 && cp <= 0x1f1ff) || (cp >= 0xe0020 && cp <= 0xe007f)
-          );
-        });
-      }
-
+      // Every emoji is inserted as the same Twemoji vector the picker shows,
+      // so it looks identical and never depends on the system emoji font.
       async function insertEmoji(emoji) {
         let svg;
-        if (isFlag(emoji)) {
-          try {
-            const res = await fetch(twemojiUrl(emoji));
-            if (res.ok) svg = await res.text();
-          } catch (_) {
-            // Fall back to inserting the flag as text.
-          }
+        try {
+          const res = await fetch(twemojiUrl(emoji));
+          if (res.ok) svg = await res.text();
+        } catch (_) {
+          // Offline or missing image: fall back to inserting text.
         }
         parent.postMessage(
           { pluginMessage: { type: "insert-emoji", payload: { emoji, svg } } },
